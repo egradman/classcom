@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="ClassCom - Classroom communication and collaboration platform">
+<meta name="rating" content="general"><meta name="classification" content="education">
+<title>ClassCom - Classroom Communication</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<script>
+const API = 'https://classcom.eric-gradman.workers.dev';
+let me = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(API + path, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { me = null; render(); return null; }
+  return r.json();
+}
+async function post(path, data) { return api(path, { method: 'POST', body: JSON.stringify(data) }); }
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
+function avatar(color, emoji, name, cls) { return `<div class="avatar ${cls||''}" style="background:${esc(color)}">${emoji || (name?name[0].toUpperCase():'?')}</div>`; }
+
+const SHIPS = [
+  {name:"Escape Pod",icon:"\u{1FA82}",color:"#9e9e9e"},{name:"Shuttle",icon:"\u{1F6F8}",color:"#7baaf7"},
+  {name:"Cruiser",icon:"\u{1F6A2}",color:"#34a853"},{name:"Frigate",icon:"\u2693",color:"#fbbc04"},
+  {name:"Battleship",icon:"\u{1F680}",color:"#ff6d01"},{name:"Dreadnought",icon:"\u{1F30C}",color:"#9334e6"},
+  {name:"Doghouse",icon:"\u{1F3E0}",color:"#ff1744"},
+];
+function ship(level) { return SHIPS[Math.max(0, Math.min(parseInt(level)||0, SHIPS.length-1))]; }
+function shipBadge(level) { const s = ship(level); return `<span class="ship-badge" style="color:${s.color}" title="${s.name}">${s.icon}</span>`; }
+function titleBadge(t,cls) { return t ? ` <span class="user-title-badge ${cls||'small'}">${esc(t)}</span>` : ''; }
+function roleBadge(r) { if(r==='admin') return ' <span class="role-badge admin">ADMIN</span>'; if(r==='mod') return ' <span class="role-badge mod">MOD</span>'; return ''; }
+
+function linkify(t) { return esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" class="post-link">$1</a>'); }
+function ytEmbed(text) {
+  const ids = []; const p = /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/g;
+  let m; while ((m = p.exec(text)) !== null) ids.push(m[1]);
+  return ids.map(id => `<div class="yt-embed"><iframe src="https://www.youtube-nocookie.com/embed/${id}" frameborder="0" allowfullscreen></iframe></div>`).join('');
+}
+
+// ---- PAGES ----
+function loginPage(error) {
+  return `<div class="login-page"><div class="login-container">
+    <div class="login-logo">
+      <svg width="48" height="48" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#4285f4"/><path d="M16 20h16v2H16zm0 4h12v2H16zm0 4h14v2H16z" fill="#fff"/></svg>
+      <h1>ClassCom</h1><p class="subtitle">Connect. Learn. Collaborate.</p>
+    </div>
+    ${error ? `<div class="error-msg">${esc(error)}</div>` : ''}
+    <div class="login-tabs"><button class="tab active" onclick="showLoginTab('login')">Sign In</button><button class="tab" onclick="showLoginTab('signup')">Sign Up</button></div>
+    <form id="login-form" class="auth-form" onsubmit="return doLogin(event)">
+      <div class="field"><label>Username</label><input name="username" required></div>
+      <div class="field"><label>Password</label><input name="password" type="password" required></div>
+      <button type="submit" class="btn primary full">Sign In</button>
+    </form>
+    <form id="signup-form" class="auth-form" style="display:none" onsubmit="return doSignup(event)">
+      <div class="field"><label>Username</label><input name="username" required></div>
+      <div class="field"><label>Display Name</label><input name="display_name" required></div>
+      <div class="field"><label>Password</label><input name="password" type="password" required></div>
+      <button type="submit" class="btn primary full">Create Account</button>
+    </form>
+  </div></div>`;
+}
+
+function homePage(classes) {
+  const s = ship(me.ship_level);
+  const cards = classes.map(c => `<a href="#" onclick="openClass(${c.id});return false" class="class-card">
+    <div class="class-card-header" style="background:${esc(c.color)}"><h3>${esc(c.name)}</h3><p class="section">${esc(c.section)}</p></div>
+    <div class="class-card-body"><p class="owner">${esc(c.owner_name)}</p><div class="class-card-stats"><span>${c.member_count} members</span><span>${c.post_count} posts</span></div></div>
+    <div class="class-card-code">Code: <strong>${esc(c.code)}</strong></div></a>`).join('');
+  return `<nav class="topbar"><div class="topbar-left"><span class="logo-text">ClassCom</span></div>
+    <div class="topbar-right">
+      <a href="#" onclick="openShop();return false" class="btn outline small shop-nav-btn">&#11088; Shop</a>
+      <a href="#" onclick="openArena();return false" class="btn outline small arena-nav-btn">&#9876; Arena</a>
+      <a href="#" onclick="openShips();return false" class="btn outline small ship-nav-btn">${s.icon} Ship</a>
+      <a href="#" onclick="openProfile();return false">${avatar(me.avatar_color,me.avatar_emoji,me.display_name)}</a>
+      <a href="#" onclick="doLogout();return false" class="icon-btn" title="Sign out"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z" fill="currentColor"/></svg></a>
+    </div></nav>
+    <main class="home-main"><div class="home-header"><h2>My Classes</h2><div class="home-actions">
+      <button class="btn outline" onclick="document.getElementById('join-dialog').showModal()">+ Join</button>
+      <button class="btn primary" onclick="document.getElementById('create-dialog').showModal()">+ Create</button>
+    </div></div>
+    ${classes.length===0?'<div class="empty-state"><p>No classes yet.</p></div>':''}
+    <div class="class-grid">${cards}</div></main>
+    <dialog id="join-dialog" class="dialog"><form onsubmit="return doJoin(event)"><h3>Join a Class</h3><div class="field"><label>Class Code</label><input name="code" required maxlength="6"></div><div class="dialog-actions"><button type="button" class="btn outline" onclick="this.closest('dialog').close()">Cancel</button><button type="submit" class="btn primary">Join</button></div></form></dialog>
+    <dialog id="create-dialog" class="dialog"><form onsubmit="return doCreate(event)"><h3>Create a Class</h3><div class="field"><label>Class Name</label><input name="name" required></div><div class="field"><label>Section</label><input name="section"></div><div class="field"><label>Description</label><textarea name="description" rows="2"></textarea></div><div class="dialog-actions"><button type="button" class="btn outline" onclick="this.closest('dialog').close()">Cancel</button><button type="submit" class="btn primary">Create</button></div></form></dialog>`;
+}
+
+function classPage(data) {
+  const { cls, posts, members, role } = data;
+  const isMuted = me.muted_until && me.muted_until > new Date().toISOString();
+  const postCards = posts.map(p => {
+    const canDel = p.user_id===me.id||me.site_role==='admin'||me.site_role==='mod';
+    const canReport = p.user_id!==me.id;
+    return `<div class="post-card"><div class="post-header">
+      ${avatar(p.avatar_color,p.avatar_emoji,p.display_name,'small')}
+      <div class="post-meta"><span class="post-author">${esc(p.display_name)}${titleBadge(p.user_title)} ${shipBadge(p.ship_level)}</span><span class="post-time">${esc(p.created_at)}</span></div>
+      <span class="post-type-badge ${p.post_type}">${p.post_type}</span>
+      ${canReport?`<button class="icon-btn small report-btn" onclick="reportPost(${p.id})"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" fill="currentColor"/></svg></button>`:''}
+      ${canDel?`<button class="icon-btn small" onclick="deletePost(${p.id},${cls.id})"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/></svg></button>`:''}
+    </div>
+    ${p.title?`<h4 class="post-title">${esc(p.title)}</h4>`:''}
+    <div class="post-content">${linkify(p.content)}</div>${ytEmbed(p.content)}
+    <div class="post-footer"><button class="comment-toggle" onclick="toggleComments(${p.id})"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M21.99 4c0-1.1-.89-2-1.99-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4-.01-18z" fill="currentColor"/></svg> ${p.comment_count} comment${p.comment_count===1?'':'s'}</button></div>
+    <div class="comments-section" id="comments-${p.id}" style="display:none"><div id="clist-${p.id}"></div>
+      <div class="comment-form"><input id="cinput-${p.id}" placeholder="Add a comment..." onkeydown="if(event.key==='Enter'){addComment(${p.id});event.preventDefault()}"><button class="icon-btn" onclick="addComment(${p.id})"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" fill="currentColor"/></svg></button></div>
+    </div></div>`;
+  }).join('');
+
+  const ppl = (role_filter) => members.filter(m=>m.role===role_filter).map(m=>`<div class="person-row">${avatar(m.avatar_color,m.avatar_emoji,m.display_name,'small')}<div class="person-info"><span>${esc(m.display_name)}${roleBadge(m.site_role)} ${shipBadge(m.ship_level)}</span>${titleBadge(m.user_title,'tiny')}</div></div>`).join('');
+
+  const composer = isMuted ? `<div class="composer muted-composer"><div class="composer-collapsed"><span style="color:#999">You are muted</span></div></div>`
+    : `<div class="composer"><div class="composer-collapsed" onclick="this.style.display='none';document.getElementById('comp-form').style.display=''">
+      ${avatar(me.avatar_color,me.avatar_emoji,me.display_name,'small')}<span class="composer-placeholder">Share something...</span></div>
+      <form id="comp-form" style="display:none" onsubmit="return doPost(event,${cls.id})">
+        <div class="composer-expanded" style="padding:16px">
+        <select name="post_type" style="margin-bottom:8px;padding:6px;border-radius:6px;border:1px solid #dadce0"><option value="announcement">Announcement</option><option value="question">Question</option><option value="material">Material</option></select>
+        <input name="title" class="composer-title" placeholder="Title (optional)">
+        <textarea name="content" class="composer-content" rows="3" placeholder="Write your post..." required></textarea>
+        <div class="composer-actions"><button type="button" class="btn outline" onclick="document.getElementById('comp-form').style.display='none';document.querySelector('.composer-collapsed').style.display=''">Cancel</button><button type="submit" class="btn primary">Post</button></div>
+        </div></form></div>`;
+
+  return `<nav class="topbar"><div class="topbar-left"><a href="#" onclick="openHome();return false" class="icon-btn"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill="currentColor"/></svg></a><span class="logo-text">${esc(cls.name)}</span></div>
+  <div class="topbar-right"><button class="icon-btn" onclick="document.getElementById('people-sidebar').classList.toggle('open')"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z" fill="currentColor"/></svg></button></div></nav>
+  <div class="class-banner" style="background:${esc(cls.color)}"><div class="class-banner-content"><h1>${esc(cls.name)}</h1><p>${esc(cls.section)}</p><div class="class-code-badge">Code: <strong>${esc(cls.code)}</strong></div></div></div>
+  <div class="class-layout"><div class="stream">${composer}${posts.length===0?'<div class="empty-state small"><p>No posts yet.</p></div>':''}${postCards}</div>
+  <aside class="people-sidebar" id="people-sidebar"><h3>People</h3><div class="people-section"><h4>Teachers</h4>${ppl('teacher')}</div><div class="people-section"><h4>Students</h4>${ppl('student')||'<p class="empty-hint">No students yet.</p>'}</div></aside></div>
+  <dialog id="report-dialog" class="dialog"><h3>Report Content</h3><div class="field"><textarea id="report-reason" rows="2" placeholder="What's wrong?"></textarea></div><div class="dialog-actions"><button class="btn outline" onclick="document.getElementById('report-dialog').close()">Cancel</button><button class="btn primary" onclick="submitReport()">Submit</button></div></dialog>
+  <div id="report-sent" class="report-toast" style="display:none">Report submitted!</div>`;
+}
+
+function arenaPage(data) {
+  const cards = data.fighters.map(f => {
+    const s = ship(f.ship_level);
+    return `<div class="fighter-card"><div class="fighter-ship-icon" style="background:${s.color}22;border-color:${s.color}"><span>${s.icon}</span></div>
+    <div class="fighter-info"><h3>${esc(f.display_name)}</h3><span class="fighter-ship-name" style="color:${s.color}">${s.name}</span>
+    <div class="fighter-record">${f.wins||0}W / ${f.losses||0}L</div></div>
+    <button class="btn arena-fight-btn" onclick="doFight(${f.id})">FIGHT</button></div>`;
+  }).join('');
+  const hist = data.history.map(h=>{
+    const w = h.winner_id===me.id;
+    return `<a href="#" onclick="openBattle(${h.id});return false" class="battle-history-row"><div class="bh-player">${esc(h.p1_name)} ${ship(h.p1_level).icon}</div><div class="bh-vs"><span class="bh-result ${w?'win':'loss'}">${w?'WIN':'LOSS'}</span></div><div class="bh-player right">${ship(h.p2_level).icon} ${esc(h.p2_name)}</div></a>`;
+  }).join('');
+  return `<nav class="topbar" style="background:#0d1117;border-color:#1a1f2e"><div class="topbar-left"><a href="#" onclick="openHome();return false" class="icon-btn" style="color:#7fdbff"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill="currentColor"/></svg></a><span class="logo-text" style="color:#7fdbff">Battle Arena</span></div>
+  <div class="topbar-right"><div class="arena-record"><span class="arena-wins">${data.wins}W</span> / <span class="arena-losses">${data.losses}L</span></div></div></nav>
+  <main class="arena-main"><div class="arena-header"><h1>Choose Your Opponent</h1></div><div class="fighter-grid">${cards||'<p class="empty-state">No opponents yet.</p>'}</div>
+  ${data.history.length?`<h2 class="arena-section-title">Recent Battles</h2><div class="battle-history">${hist}</div>`:''}</main>`;
+}
+
+function shopPage(data) {
+  function card(item) {
+    const owned = data.owned.includes(item.id), eq = data.equipped.includes(item.id);
+    let btn;
+    if (owned && item.type==='stat') btn = '<span class="shop-owned-label">OWNED &#10003;</span>';
+    else if (owned && eq) btn = `<button class="btn shop-equipped" onclick="equipItem('${item.id}')">EQUIPPED &#10003;</button>`;
+    else if (owned) btn = `<button class="btn shop-equip-btn" onclick="equipItem('${item.id}')">EQUIP</button>`;
+    else if (data.credits>=item.cost) btn = `<button class="btn shop-buy-btn" onclick="buyItem('${item.id}')">BUY</button>`;
+    else btn = `<button class="btn shop-locked" disabled>NEED ${item.cost-data.credits} MORE</button>`;
+    return `<div class="shop-card ${owned?'owned':''}"><div class="shop-item-icon">${item.icon}</div><h3>${esc(item.name)}</h3><p class="shop-item-desc">${esc(item.desc)}</p><div class="shop-item-cost">&#11088; ${item.cost}</div>${btn}</div>`;
+  }
+  const attacks=data.items.filter(i=>i.type==='attack').map(card).join('');
+  const defense=data.items.filter(i=>i.type==='defense'||i.type==='heal').map(card).join('');
+  const stats=data.items.filter(i=>i.type==='stat').map(card).join('');
+  return `<nav class="topbar" style="background:#0d1117;border-color:#1a1f2e"><div class="topbar-left"><a href="#" onclick="openHome();return false" class="icon-btn" style="color:#7fdbff"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill="currentColor"/></svg></a><span class="logo-text" style="color:#7fdbff">Ship Shop</span></div>
+  <div class="topbar-right"><div class="credits-display">&#11088; <strong>${data.credits}</strong></div></div></nav>
+  <main class="shop-main"><div class="shop-header"><h1>Ship Upgrades</h1><p>Report bad content to earn credits!</p></div>
+  <h2 class="shop-section-title">Attacks</h2><div class="shop-grid">${attacks}</div>
+  <h2 class="shop-section-title">Defense & Healing</h2><div class="shop-grid">${defense}</div>
+  <h2 class="shop-section-title">Stat Boosts</h2><div class="shop-grid">${stats}</div>
+  <div class="shop-earn-info"><h3>How to Earn Credits</h3><p>Report bad posts. Valid reports = <strong>10 credits</strong></p></div></main>`;
+}
+
+function shipsPage(level) {
+  const s = ship(level);
+  const tiers = SHIPS.map((t,i)=>{
+    const cur=i===level, locked=i>level;
+    let badge = cur?`<span class="tier-badge current-badge" style="background:${t.color}">YOU ARE HERE</span>`:locked?(t.name==='Doghouse'?'<span class="tier-badge exclusive-badge">EXCLUSIVE</span>':'<span class="tier-badge locked-badge">LOCKED</span>'):'<span class="tier-badge unlocked-badge">UNLOCKED</span>';
+    return `<div class="ship-tier-card ${cur?'current':''} ${locked?'locked':''} ${t.name==='Doghouse'?'exclusive':''}">
+      <div class="tier-level">${t.name==='Doghouse'?'???':'LVL '+i}</div>
+      <div class="tier-icon" style="${i<=level?`background:${t.color}20;border-color:${t.color}`:'background:#f1f3f4;border-color:#dadce0'}"><span>${i<=level||t.name!=='Doghouse'?t.icon:'?'}</span></div>
+      <div class="tier-info"><h3>${t.name}</h3></div>${badge}</div>`;
+  }).join('');
+  return `<nav class="topbar"><div class="topbar-left"><a href="#" onclick="openHome();return false" class="icon-btn"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill="currentColor"/></svg></a><span class="logo-text">My Ship</span></div></nav>
+  <main class="ships-main"><div class="ship-showcase" style="border-color:${s.color}"><div class="ship-showcase-icon" style="background:${s.color}20;border-color:${s.color}"><span class="ship-big-icon">${s.icon}</span></div><h1>${s.name}</h1>
+  <div class="ship-level-bar"><div class="ship-level-fill" style="width:${Math.floor(level/6*100)}%;background:${s.color}"></div></div><p class="ship-level-label">Level ${level} / 6</p></div>
+  <h2 class="tiers-heading">Ship Tiers</h2><div class="ship-tier-list">${tiers}</div></main>`;
+}
+
+function profilePage(data) {
+  const colorGrid = data.colors.map(c=>`<label class="color-swatch ${c===me.avatar_color?'selected':''}"><input type="radio" name="avatar_color" value="${c}" ${c===me.avatar_color?'checked':''}><span style="background:${c}"></span></label>`).join('');
+  const emojiGrid = data.emojis.map(e=>`<label class="emoji-option ${e===me.avatar_emoji?'selected':''}"><input type="radio" name="avatar_emoji" value="${e}" ${e===me.avatar_emoji?'checked':''}><span>${e||'Aa'}</span></label>`).join('');
+  return `<nav class="topbar"><div class="topbar-left"><a href="#" onclick="openHome();return false" class="icon-btn"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill="currentColor"/></svg></a><span class="logo-text">Profile</span></div></nav>
+  <main class="profile-main"><div class="profile-card"><div class="profile-preview">
+    <div class="avatar large" id="av-prev" style="background:${esc(me.avatar_color)}"><span id="av-c">${me.avatar_emoji||me.display_name[0].toUpperCase()}</span></div>
+    <h2>${esc(me.display_name)}</h2>${me.title?`<span class="user-title-badge">${esc(me.title)}</span>`:''}<p class="profile-username">@${esc(me.username)}</p></div>
+  <form onsubmit="return saveProfile(event)" class="profile-form">
+    <div class="field"><label>Display Name</label><input name="display_name" value="${esc(me.display_name)}" required></div>
+    <div class="field"><label>Avatar Color</label><div class="color-grid">${colorGrid}</div></div>
+    <div class="field"><label>Avatar Icon</label><div class="emoji-grid">${emojiGrid}</div></div>
+    <button type="submit" class="btn primary full">Save Changes</button>
+  </form></div></main>`;
+}
+
+// ---- ACTIONS ----
+async function doLogin(e) { e.preventDefault(); const f = new FormData(e.target); const r = await post('/api/login', { username:f.get('username'), password:f.get('password') }); if (r?.error) { render(r.error); } else { me=r; openHome(); } return false; }
+async function doSignup(e) { e.preventDefault(); const f = new FormData(e.target); const r = await post('/api/signup', { username:f.get('username'), display_name:f.get('display_name'), password:f.get('password') }); if (r?.error) { render(r.error); } else { me=r; openHome(); } return false; }
+async function doLogout() { await post('/api/logout', {}); me=null; render(); }
+function showLoginTab(t) { document.getElementById('login-form').style.display=t==='login'?'':'none'; document.getElementById('signup-form').style.display=t==='signup'?'':'none'; document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active')); event.target.classList.add('active'); }
+
+async function openHome() { const classes = await api('/api/classes'); if (!classes) return; document.getElementById('app').innerHTML = homePage(classes); document.body.className=''; }
+async function openClass(id) { const data = await api('/api/class/'+id); if (!data) return; document.getElementById('app').innerHTML = classPage(data); document.body.className=''; window._classId=id; }
+async function openArena() { const data = await api('/api/arena'); if (!data) return; document.getElementById('app').innerHTML = arenaPage(data); document.body.className='arena-page'; }
+async function openShop() { const data = await api('/api/shop'); if (!data) return; document.getElementById('app').innerHTML = shopPage(data); document.body.className='arena-page'; }
+async function openShips() { document.getElementById('app').innerHTML = shipsPage(parseInt(me.ship_level)||0); document.body.className=''; }
+async function openProfile() { const data = await api('/api/profile'); if (!data) return; document.getElementById('app').innerHTML = profilePage(data); document.body.className=''; setTimeout(()=>{ document.querySelectorAll('input[name="avatar_color"]').forEach(i=>i.addEventListener('change',()=>{document.getElementById('av-prev').style.background=i.value;document.querySelectorAll('.color-swatch').forEach(s=>s.classList.remove('selected'));i.closest('.color-swatch').classList.add('selected')})); document.querySelectorAll('input[name="avatar_emoji"]').forEach(i=>i.addEventListener('change',()=>{document.getElementById('av-c').textContent=i.value||document.querySelector('input[name="display_name"]').value[0].toUpperCase();document.querySelectorAll('.emoji-option').forEach(s=>s.classList.remove('selected'));i.closest('.emoji-option').classList.add('selected')})); },50); }
+
+async function doCreate(e) { e.preventDefault(); const f=new FormData(e.target); const r=await post('/api/class/create',{name:f.get('name'),section:f.get('section'),description:f.get('description')}); if(r?.id) openClass(r.id); return false; }
+async function doJoin(e) { e.preventDefault(); const f=new FormData(e.target); const r=await post('/api/class/join',{code:f.get('code')}); if(r?.id) openClass(r.id); else if(r?.error) alert(r.error); return false; }
+async function doPost(e,classId) { e.preventDefault(); const f=new FormData(e.target); const r=await post('/api/class/'+classId+'/post',{content:f.get('content'),title:f.get('title'),post_type:f.get('post_type')}); if(r?.error==='locked'){me=null;render();return false;} if(r?.error==='muted'){alert('You are muted');return false;} openClass(classId); return false; }
+async function deletePost(id,classId) { if(!confirm('Delete?'))return; await post('/api/post/'+id+'/delete',{}); openClass(classId); }
+async function toggleComments(id) { const s=document.getElementById('comments-'+id); if(s.style.display==='none'){s.style.display=''; const r=await api('/api/post/'+id+'/comments'); if(r) document.getElementById('clist-'+id).innerHTML=r.map(c=>`<div class="comment-item">${avatar(c.avatar_color,c.avatar_emoji,c.display_name,'tiny')}<div class="comment-body"><span class="comment-author">${esc(c.display_name)}${titleBadge(c.user_title,'tiny')} ${shipBadge(c.ship_level)}</span><span class="comment-time">${esc(c.created_at)}</span><p>${linkify(c.content)}</p>${ytEmbed(c.content)}</div></div>`).join('')||'<p class="empty-hint">No comments yet.</p>'; } else s.style.display='none'; }
+async function addComment(postId) { const i=document.getElementById('cinput-'+postId); if(!i.value.trim())return; const r=await post('/api/post/'+postId+'/comment',{content:i.value}); if(r?.error==='locked'){me=null;render();return;} i.value=''; toggleComments(postId); setTimeout(()=>toggleComments(postId),100); }
+
+let _reportId=0;
+function reportPost(id) { _reportId=id; document.getElementById('report-dialog').showModal(); }
+async function submitReport() { const r=document.getElementById('report-reason').value.trim(); if(!r)return; await post('/api/report',{post_id:_reportId,reason:r}); document.getElementById('report-dialog').close(); document.getElementById('report-reason').value=''; const t=document.getElementById('report-sent'); t.style.display=''; setTimeout(()=>t.style.display='none',3000); }
+
+async function doFight(oppId) { const r=await post('/api/arena/fight',{opponent_id:oppId}); if(r?.battle_id) openBattle(r.battle_id); }
+async function openBattle(id) { const b=await api('/api/arena/battle/'+id); if(!b) return; document.body.className='arena-page'; renderBattle(b); }
+
+function renderBattle(b) {
+  const p1S=b.p1_ship, p2S=b.p2_ship, p1St=b.p1_stats, p2St=b.p2_stats, data=b.battle_log;
+  document.getElementById('app').innerHTML=`<nav class="topbar" style="background:#0d1117;border-color:#1a1f2e"><div class="topbar-left"><a href="#" onclick="openArena();return false" class="icon-btn" style="color:#7fdbff"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill="currentColor"/></svg></a><span class="logo-text" style="color:#7fdbff">Battle</span></div></nav>
+  <main class="battle-main"><div class="battle-ships">
+    <div class="battle-ship" id="s1"><div class="battle-ship-icon" style="background:${p1S.color}22;border-color:${p1S.color}"><span>${p1S.icon}</span></div><h3>${esc(b.p1_name)}</h3><span class="battle-ship-name" style="color:${p1S.color}">${p1S.name}</span><div class="battle-hp-bar"><div class="battle-hp-fill" id="hp1" style="width:100%;background:${p1S.color}"></div></div><div class="battle-hp-text" id="hp1t">${p1St.hp}/${p1St.hp}</div><div class="battle-stat-pills"><span>ATK ${p1St.atk}</span><span>DEF ${p1St.def}</span></div></div>
+    <div class="battle-vs" id="vs">VS</div>
+    <div class="battle-ship" id="s2"><div class="battle-ship-icon" style="background:${p2S.color}22;border-color:${p2S.color}"><span>${p2S.icon}</span></div><h3>${esc(b.p2_name)}</h3><span class="battle-ship-name" style="color:${p2S.color}">${p2S.name}</span><div class="battle-hp-bar"><div class="battle-hp-fill" id="hp2" style="width:100%;background:${p2S.color}"></div></div><div class="battle-hp-text" id="hp2t">${p2St.hp}/${p2St.hp}</div><div class="battle-stat-pills"><span>ATK ${p2St.atk}</span><span>DEF ${p2St.def}</span></div></div>
+  </div><div class="battle-log" id="blog"></div>
+  <div class="winner-banner" id="wb" style="display:none"><div class="winner-icon" id="wi"></div><h2 id="wt"></h2><button class="btn primary" style="margin-top:16px" onclick="openArena()">Back to Arena</button></div></main>`;
+
+  const log=document.getElementById('blog'), hp1=document.getElementById('hp1'), hp2=document.getElementById('hp2'), hp1t=document.getElementById('hp1t'), hp2t=document.getElementById('hp2t');
+  function addL(h,c){const d=document.createElement('div');d.className='battle-log-entry '+(c||'');d.innerHTML=h;log.appendChild(d);log.scrollTop=log.scrollHeight;}
+  function upHP(h1,h2){const p1=Math.max(0,h1/p1St.hp*100),p2=Math.max(0,h2/p2St.hp*100);hp1.style.width=p1+'%';hp2.style.width=p2+'%';hp1.style.background=p1<25?'#d93025':p1<50?'#fbbc04':p1S.color;hp2.style.background=p2<25?'#d93025':p2<50?'#fbbc04':p2S.color;hp1t.textContent=Math.max(0,h1)+'/'+p1St.hp;hp2t.textContent=Math.max(0,h2)+'/'+p2St.hp;}
+  function shake(el){el.classList.add('shake');setTimeout(()=>el.classList.remove('shake'),400);}
+  let ri=0;
+  function play(){if(ri>=data.rounds.length){setTimeout(()=>{const w=b.winner_id===b.p1_id;document.getElementById('wb').style.display='';document.getElementById('wi').textContent=w?p1S.icon:p2S.icon;document.getElementById('wt').textContent=(w?b.p1_name:b.p2_name)+' WINS!';document.getElementById('vs').textContent='KO';addL('<strong>'+(w?b.p1_name:b.p2_name)+' wins!</strong>','system winner');},600);return;}
+  const r=data.rounds[ri];addL('<strong>--- Round '+r.round+' ---</strong>','system round-header');let d=0;
+  r.events.forEach(ev=>{setTimeout(()=>{const isP1=ev.attacker===1;const n=isP1?b.p1_name:b.p2_name;let m=ev.ship_icon+' <strong>'+n+'</strong> ';if(ev.dodged)m+='<span class="dodge-text">DODGED!</span>';else{m+='<span class="dmg-text">'+ev.dmg+' dmg</span>';if(ev.crit)m+=' <span class="crit-text">CRIT!</span>';if(ev.special)m+=' <span class="special-text">['+ev.special_name+']</span>';}addL(m,isP1?'p1-attack':'p2-attack');shake(document.getElementById(isP1?'s2':'s1'));upHP(r.hp1_after,r.hp2_after);},d);d+=800;});ri++;setTimeout(play,d+400);}
+  setTimeout(()=>{addL('Battle begins!','system');setTimeout(play,800);},500);
+}
+
+async function buyItem(id) { const r=await post('/api/shop/buy',{item_id:id}); if(r?.error)alert(r.error); openShop(); }
+async function equipItem(id) { await post('/api/shop/equip',{item_id:id}); openShop(); }
+async function saveProfile(e) { e.preventDefault(); const f=new FormData(e.target); const r=await post('/api/profile',{display_name:f.get('display_name'),avatar_emoji:f.get('avatar_emoji'),avatar_color:f.get('avatar_color')}); if(r&&!r.error){me={...me,...r};openProfile();} return false; }
+
+// ---- INIT ----
+async function render(error) {
+  if (!me) { me = await api('/api/me'); }
+  if (!me) { document.getElementById('app').innerHTML = loginPage(error); document.body.className=''; return; }
+  openHome();
+}
+render();
+</script>
+</body>
+</html>
